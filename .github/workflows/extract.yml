@@ -1,1 +1,43 @@
 
+name: Extract config
+on:
+  workflow_dispatch:
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract ikconfig
+        run: |
+          python3 - << 'PY'
+          import struct, gzip
+          data = open('boot.img','rb').read()
+          assert data[:8] == b'ANDROID!'
+          kernel_size = struct.unpack('<I', data[8:12])[0]
+          header_version = struct.unpack('<I', data[40:44])[0]
+          print('kernel_size', kernel_size, 'header', header_version)
+          if header_version >= 3:
+              kernel = data[4096:4096+kernel_size]
+          else:
+              page = struct.unpack('<I', data[36:40])[0]
+              kernel = data[page:page+kernel_size]
+          open('kernel','wb').write(kernel)
+          # try decompress kernel if gzip/lz4 handled by strings search in raw too
+          for blob in [kernel]:
+              i = blob.find(b'IKCFG_ST')
+              if i != -1:
+                  start = blob.find(b'\x1f\x8b', i)
+                  end = blob.find(b'IKCFG_ED', i)
+                  cfg = gzip.decompress(blob[start:end])
+                  open('config.txt','wb').write(cfg)
+                  print('config ok', len(cfg))
+                  break
+          else:
+              raise SystemExit('IKCFG not found, kernel may be compressed')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: config
+          path: |
+            config.txt
+            kernel
