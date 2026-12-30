@@ -1,43 +1,41 @@
-
 name: Extract config
 on:
   workflow_dispatch:
+
 jobs:
   extract:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Extract ikconfig
+
+      - name: Descomprimir boot y sacar kernel
         run: |
-          python3 - << 'PY'
-          import struct, gzip
-          data = open('boot.img','rb').read()
-          assert data[:8] == b'ANDROID!'
-          kernel_size = struct.unpack('<I', data[8:12])[0]
-          header_version = struct.unpack('<I', data[40:44])[0]
-          print('kernel_size', kernel_size, 'header', header_version)
-          if header_version >= 3:
-              kernel = data[4096:4096+kernel_size]
-          else:
-              page = struct.unpack('<I', data[36:40])[0]
-              kernel = data[page:page+kernel_size]
-          open('kernel','wb').write(kernel)
-          # try decompress kernel if gzip/lz4 handled by strings search in raw too
-          for blob in [kernel]:
-              i = blob.find(b'IKCFG_ST')
-              if i != -1:
-                  start = blob.find(b'\x1f\x8b', i)
-                  end = blob.find(b'IKCFG_ED', i)
-                  cfg = gzip.decompress(blob[start:end])
-                  open('config.txt','wb').write(cfg)
-                  print('config ok', len(cfg))
-                  break
-          else:
-              raise SystemExit('IKCFG not found, kernel may be compressed')
-          PY
+          sudo apt-get update && sudo apt-get install -y lz4 unzip file
+          unzip -o boot.zip
+          ls -lh
+          curl -L -o magisk.apk https://github.com/topjohnwu/Magisk/releases/download/v28.1/Magisk-v28.1.apk
+          unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
+          chmod +x magiskboot
+          ./magiskboot unpack boot.img
+          ls -lh
+          file kernel
+
+      - name: Sacar config del kernel
+        run: |
+          if lz4 -t kernel 2>/dev/null; then
+            lz4 -dc kernel > kernel.raw
+          else
+            cp kernel kernel.raw
+          fi
+          file kernel.raw
+          curl -L -o extract-ikconfig https://raw.githubusercontent.com/torvalds/linux/master/scripts/extract-ikconfig
+          chmod +x extract-ikconfig
+          ./extract-ikconfig kernel.raw > config.txt || ./extract-ikconfig kernel > config.txt
+          wc -l config.txt
+          head -20 config.txt
+          grep -E "CONFIG_LOCALVERSION|CONFIG_ARM64" config.txt | head
+
       - uses: actions/upload-artifact@v4
         with:
-          name: config
-          path: |
-            config.txt
-            kernel
+          name: kernel-config
+          path: config.txt
